@@ -11,7 +11,6 @@ install: "true"
 serve: python3 {src}/serve.py
 env:
   HARNESS_MAX_TURNS: "120"
-  # Cost control for the performance-cost Pareto ranking: "high" instead of
-  # the gateway default "max" for Claude. Delete this line (or set "max")
-  # to restore maximum reasoning effort.
-  HARNESS_REASONING_EFFORT: "high"
+  # Maximum reasoning effort, chosen by the entrant 2026-12-17 to
+  # prioritise score over cost in the performance-cost Pareto ranking.
+  HARNESS_REASONING_EFFORT: "max"

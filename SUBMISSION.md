@@ -20,9 +20,7 @@
 ## 零预算方案（已定，不花 API 钱）
 - Stage 2 正式评测模型：`google-cloud/claude-opus-5-5`（11 个赞助模型
   之一，已逐字核对）。Google 提供评测 key、费用全免；自带 key 与外部
-  模型服务器被出口代理拦截。推理强度在 submission.yaml 设为 `high`
-  （网关默认 `max`）控成本、冲性能-成本帕累托前沿；删该行即恢复 max，
-  冻结前可改。换模型只需改 submission.yaml 一行，harness 与模型无关。
+  模型服务器被出口代理拦截。推理强度已按刘双齐 2026-12-17 决定设为 `max` 冲分（不控成本）。换模型只需改 submission.yaml 一行，harness 与模型无关。
 - 本地生成 artifacts（$0）：竞赛页明确允许用自托管开源模型或个人 API
   生成 artifacts、在 Writeup 写明、再把 model_api 切回赞助模型，不要求
   付费 judge（主办方会重打分）。定为 gpt-oss:20b + Ollama（官方
@@ -49,8 +47,8 @@
   40 位 commit SHA。仓库内容已备齐，可直接建仓推送。
 
 ## 需要刘双齐本人确认/做的事
-1. GitHub App 仓库选择或手动建仓（上条）；完成后告知，Muse 推送。
-2. 确认 Stage 2 模型 claude-opus-5-5 + 推理强度 high（或改 max/换模型）。
+1. ~~建仓推送~~ 已完成：https://github.com/liu2qi/physical-engineering-last-exam
+2. ~~确认模型与推理强度~~ 已定：claude-opus-5-5 + max（2026-12-17）。
 3. 确认零预算 artifacts 路线（本地 gpt-oss:20b）；若有可用 GPU 机器或
    愿意批准最低成本付费备选，告知。HF 门控数据集需本人接受条款。
 4. 冻结后亲自在 Kaggle 填 Writeup（Project Links 放仓库链接、顶部放

@@ -31,9 +31,8 @@ on 2026-12-17 (11 sponsored `google-cloud/*` models):
 - **Stage 2 (scored): `google-cloud/claude-opus-5-5`.** Google supplies the
   evaluation key at no cost to the entrant; custom API keys and external
   model servers are blocked by the egress proxy. Reasoning effort is set
-  to `high` (not the gateway default `max`) in `submission.yaml` as cost
-  control for the performance–cost Pareto ranking; delete that env line to
-  restore `max`. The harness is model-agnostic (one JSON action per turn
+  to `max` in `submission.yaml` (entrant decision 2026-12-17: prioritise
+  score over cost in the performance–cost Pareto ranking). The harness is model-agnostic (one JSON action per turn
   over any OpenAI-compatible endpoint), so switching the declared model is
   a one-line `submission.yaml` change before freezing.
 - **Local dev / `artifacts/` generation: $0 route.** The Kaggle page allows

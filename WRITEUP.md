@@ -96,9 +96,8 @@ Sequential tool calls (1 of 8 concurrent slots) trade speed for
 determinism and clean failure attribution. Context is compacted with the
 plan state preserved; tool results are head/tail clipped; usage
 (including cache-read tokens) is reported per call. Reasoning effort is
-set to `high` rather than the gateway default `max`, and turns are capped
-at 120 — the entry aims at the performance–cost Pareto frontier instead
-of buying score with unbounded calls. [TODO: mean cost/task, turns/task,
+set to `max` and turns are capped at 120 — the entry prioritises score
+within a bounded turn budget rather than buying it with unbounded calls. [TODO: mean cost/task, turns/task,
 wall-time distribution, and where accuracy plateaus, Figure 2.]
 
 ![Figure 2 — dev score vs mean cost per task](figures/score_cost.svg)
