@@ -1,0 +1,17 @@
+# PLE entry declaration.
+# model_api verified 2026-12-17 against the Kaggle competition page and
+# google-research/ple docs/models.md (11 sponsored google-cloud/* models).
+# Stage 2 evaluation runs on this model with a Google-supplied key at no
+# cost to the entrant; custom API keys are blocked by the egress proxy.
+name: guarded-plan-verify
+model_api: google-cloud/claude-opus-5-5
+# Pure standard library: nothing to install, nothing to break at build time.
+# The builder image already provides python3 (kit/README.md).
+install: "true"
+serve: python3 {src}/serve.py
+env:
+  HARNESS_MAX_TURNS: "120"
+  # Cost control for the performance-cost Pareto ranking: "high" instead of
+  # the gateway default "max" for Claude. Delete this line (or set "max")
+  # to restore maximum reasoning effort.
+  HARNESS_REASONING_EFFORT: "high"

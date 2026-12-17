@@ -1,0 +1,41 @@
+{
+  "label": "SYNTHETIC VALIDATION - not dev-set score",
+  "tasks": [
+    {
+      "task": "structural",
+      "synthetic": true,
+      "passed": true,
+      "summary": "M = wL^2/8 = 45 kN·m; V = wL/2 = 30 kN\nDeliverables verified present: ['out/report.md']. Sources read: []."
+    },
+    {
+      "task": "civil",
+      "synthetic": true,
+      "passed": true,
+      "summary": "v = Q/A = 1.59 m/s\nDeliverables verified present: ['out/report.md']. Sources read: []."
+    },
+    {
+      "task": "electrical",
+      "synthetic": true,
+      "passed": true,
+      "summary": "P = 31.2 kW\nDeliverables verified present: ['out/report.md']. Sources read: []."
+    },
+    {
+      "task": "mechanical",
+      "synthetic": true,
+      "passed": true,
+      "summary": "P = 31.4 kW\nDeliverables verified present: ['out/report.md']. Sources read: []."
+    }
+  ],
+  "websocket_smoke": {
+    "synthetic": true,
+    "passed": true,
+    "frames_seen": [
+      "log",
+      "exec",
+      "write_file",
+      "done"
+    ],
+    "final_message": "Offline fallback: inventoried workspace and wrote report.md"
+  },
+  "all_passed": true
+}

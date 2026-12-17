@@ -1,0 +1,16 @@
+# Secrets never belong in the entry (the competition takes no API keys).
+*.env
+.env
+local.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local evaluation runs (the committed copy lives in artifacts/)
+runs/
+
+# NOTE: artifacts/ must be committed (official eval/run.py output,
+# unpacked, <=512 MiB, <=10000 files, no Git LFS, no symlinks).
+# Do not add it here.
