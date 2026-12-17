@@ -1,0 +1,141 @@
+# DRAFT — copy to .github/workflows/run-tasks.yml in the public repo
+# when the main conversation decides to push. Manual trigger only.
+#
+# One job per dev task (matrix), concurrency aligned with the Kaggle
+# model server's GPU streams (2). Results are encrypted before upload
+# because Actions artifacts/logs on a public repo are world-readable
+# and raw run dirs may contain gated dev-task content.
+#
+# BEFORE FIRST REAL RUN: confirm the eval/run.py flags against the
+# probe workflow output (`eval/run.py --help` dump). The invocation
+# below follows ARTIFACTS_ROUTE.md / SUBMISSION.md (`--tasks <id>`,
+# `--trials 1`, judge = same local endpoint, option 3); adjust the
+# marked TODO lines if the kit's actual CLI differs. Do not guess
+# flags silently — a wrong flag wastes a GPU-quota batch.
+#
+# Secrets required (Settings -> Secrets and variables -> Actions):
+#   HF_TOKEN            read-only Hugging Face token (gated dev set)
+#   MODEL_GATEWAY_KEY   bearer key for the Kaggle model server proxy
+#   ARTIFACT_PASSPHRASE passphrase for encrypting result bundles
+# No secret values appear in this file or in logs.
+name: run-dev-tasks
+
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: "Comma-separated dev task ids, e.g. task-a,task-b (1 id = single-task probe / rerun)"
+        type: string
+        required: true
+      model_base_url:
+        description: "Kaggle model server tunnel URL incl. /v1, e.g. https://xxxx.trycloudflare.com/v1"
+        type: string
+        required: true
+      max_parallel:
+        description: "Concurrent jobs = GPU streams on the model server"
+        type: choice
+        options: ["1", "2"]
+        default: "2"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - id: build
+        env:
+          TASKS: ${{ inputs.tasks }}
+        run: |
+          matrix=$(printf '%s' "$TASKS" | tr ',' '\n' | sed 's/ //g' | grep -v '^$' \
+            | jq -R . | jq -sc '{task: .}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Planned: $matrix"
+
+  run:
+    needs: plan
+    runs-on: ubuntu-24.04
+    # Single-task limit is 360 min; setup + image build + grading +
+    # upload share this window. 350 leaves headroom under the 6 h cap.
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk for Docker/world images
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/node_modules 2>/dev/null || true
+          df -h /
+
+      - name: Install uv + Harbor, clone official kit
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv tool install harbor==0.20.0 --with websockets
+          git clone --depth 1 https://github.com/google-research/ple.git ple-kit
+          git -C ple-kit rev-parse HEAD
+
+      - name: Model endpoint reachable + auth works (no prompt content logged)
+        env:
+          MODEL_BASE_URL: ${{ inputs.model_base_url }}
+          MODEL_API_KEY: ${{ secrets.MODEL_GATEWAY_KEY }}
+        run: |
+          curl -fsS -m 30 -H "Authorization: Bearer $MODEL_API_KEY" \
+            "$MODEL_BASE_URL/models" > /dev/null
+          echo "model endpoint OK"
+
+      - name: Run one dev task via official eval/run.py
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODEL_BASE_URL: ${{ inputs.model_base_url }}
+          MODEL_API_KEY: ${{ secrets.MODEL_GATEWAY_KEY }}
+          MODEL_NAME: gpt-oss:20b
+          OPENAI_BASE_URL: ${{ inputs.model_base_url }}
+          OPENAI_API_KEY: ${{ secrets.MODEL_GATEWAY_KEY }}
+          TASK_ID: ${{ matrix.task }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd ple-kit
+          # TODO(confirm from probe --help dump): exact flag names for
+          # task selection, trials, judge endpoint/model, output dir.
+          # Judge = same self-hosted endpoint (eval/run.py option 3).
+          uv run python eval/run.py "$GITHUB_WORKSPACE" \
+            --tasks "$TASK_ID" \
+            --trials 1 \
+            --judge-base-url "$MODEL_BASE_URL" \
+            --judge-api-key "$MODEL_API_KEY" \
+            --judge-model "$MODEL_NAME" \
+            --output-dir "$GITHUB_WORKSPACE/run-out/$TASK_ID"
+
+      - name: Encrypt result bundle (public-repo artifact = world-readable)
+        if: always()
+        env:
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+          TASK_ID: ${{ matrix.task }}
+        run: |
+          mkdir -p bundle
+          # Collect whatever the run produced, even on failure/timeout,
+          # so partial progress and logs survive for diagnosis.
+          cp -r "run-out/$TASK_ID" bundle/ 2>/dev/null || echo "no run-out dir"
+          tar -czf - bundle | gpg --batch --yes --symmetric \
+            --cipher-algo AES256 --passphrase "$ARTIFACT_PASSPHRASE" \
+            -o "result-$TASK_ID.tar.gz.gpg"
+          ls -lh "result-$TASK_ID.tar.gz.gpg"
+
+      - name: Upload encrypted bundle (download promptly, then delete)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.task }}
+          path: result-${{ matrix.task }}.tar.gz.gpg
+          retention-days: 1
+          if-no-files-found: error

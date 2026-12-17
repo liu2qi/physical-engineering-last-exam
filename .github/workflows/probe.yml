@@ -1,0 +1,92 @@
+# DRAFT — copy to .github/workflows/probe.yml in the public repo when the
+# main conversation decides to push. Manual trigger only; no tokens in
+# this file (HF_TOKEN is referenced from Actions secrets, never printed).
+#
+# Purpose: verify the GitHub Actions runner can host Harbor runs before
+# burning Kaggle GPU quota: disk (before/after freeing preinstalled
+# bloat), CPU/RAM, Docker/Compose, uv, Harbor install, and the official
+# kit's CLI surface (eval/run.py --help) so run-tasks.yml flags can be
+# confirmed against the real kit instead of guessed.
+name: probe-runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      check_hf_token:
+        description: "Also verify HF_TOKEN secret is present (length only, never the value)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Runner specs (as delivered)
+        run: |
+          set -x
+          uname -a
+          nproc
+          free -h
+          df -h /
+          lsblk || true
+
+      - name: Free preinstalled bloat, re-measure disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/node_modules 2>/dev/null || true
+          sudo apt-get clean || true
+          df -h /
+
+      - name: Docker / Compose versions and daemon sanity
+        run: |
+          docker --version
+          docker compose version
+          docker info --format '{{.ServerVersion}} cpus={{.NCPU}} mem={{.MemTotal}}'
+          docker run --rm hello-world
+
+      - name: Install uv and Harbor (pinned, per kit README)
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          uv --version
+          uv tool install harbor==0.20.0 --with websockets
+          harbor --version || harbor --help | head -5
+
+      - name: Clone official kit and dump its CLI surface
+        run: |
+          git clone --depth 1 https://github.com/google-research/ple.git ple-kit
+          cd ple-kit
+          git rev-parse HEAD
+          ls
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run python eval/run.py --help || true
+          uv run python -m kit --help || true
+          uv run python -m kit check --help || true
+          uv run python -m kit artifacts --help || true
+
+      - name: HF_TOKEN secret presence (never prints the value)
+        if: inputs.check_hf_token
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -n "$HF_TOKEN" ]; then
+            echo "HF_TOKEN present, length ${#HF_TOKEN}"
+          else
+            echo "::warning::HF_TOKEN secret is missing or empty"
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "## Probe summary"
+            echo "- CPUs: $(nproc)"
+            echo "- RAM: $(free -h | awk '/^Mem:/{print $2}')"
+            echo "- Free disk on /: $(df -h / | awk 'NR==2{print $4}')"
+            echo "- Docker: $(docker --version)"
+          } >> "$GITHUB_STEP_SUMMARY"
