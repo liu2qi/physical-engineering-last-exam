@@ -152,7 +152,7 @@ jobs:
       - name: Encrypt result bundle (public-repo artifact = world-readable)
         if: always()
         env:
-          TASK_ID: ${ matrix.task }
+          TASK_ID: ${{ matrix.task }}
         run: |
           mkdir -p bundle
           # Collect whatever the run produced, even on failure/timeout,
