@@ -59,7 +59,7 @@ jobs:
               name = f"result-{task}"
               out = pathlib.Path("diag") / task
               out.mkdir(parents=True, exist_ok=True)
-              art = arts.get(name)
+              art = arts.get(name) or arts.get(f"task-{task}") or arts.get(task)
               if not art:
                   summary.append(f"{task}: artifact missing")
                   continue
@@ -115,7 +115,7 @@ jobs:
                              f"counts={ {k: v for k, v in counts.items() if v} }")
               subprocess.run(["rm", "-rf", str(extract), tar_path, zpath])
           pathlib.Path("diag/SUMMARY.txt").write_text("\n".join(summary) + "\n")
-          print(f"artifacts listed={len(arts)} tasks={len(tasks)}")
+          print(f"artifacts listed={len(arts)} names={sorted(arts)} tasks={len(tasks)}")
           for line in summary:
               print(line.split(" counts=")[0])
           PYEOF
@@ -133,6 +133,7 @@ jobs:
           TKCudXHQI3mj2m7dFFhPBABYblniopJXkwU=
           =C1C0
           -----END PGP PUBLIC KEY BLOCK-----
+          PUBEOF
           export GNUPGHOME="$PWD/work/gnupg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
           gpg --batch --import work/diag-public.asc
           tar -czf - diag | gpg --batch --yes --trust-model always \
