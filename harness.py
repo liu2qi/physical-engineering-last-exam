@@ -531,6 +531,10 @@ class Harness:
             action = parse_action(reply)
             if not action or "action" not in action:
                 bad_replies += 1
+                self.bridge.log(
+                    f"bad reply {bad_replies}/6 finish_reason="
+                    f"{getattr(self.model, 'last_finish_reason', None)} "
+                    f"reply_chars={len(reply)}")
                 if bad_replies >= 6:
                     summary = self._wrap_up("model repeatedly returned no JSON action")
                     break
@@ -575,6 +579,7 @@ class Harness:
         return head + tail
 
     def _wrap_up(self, reason: str) -> str:
+        self.bridge.log(f"wrap_up: {reason}")
         if getattr(self.bridge, "cancelled", False):
             # evaluator waits ~10 s for done; do not spend it on exec checks
             return (f"Stopped: {reason}. Deliverables targeted: "
