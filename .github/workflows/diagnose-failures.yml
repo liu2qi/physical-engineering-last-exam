@@ -69,9 +69,12 @@ jobs:
                               "-H", "Accept: application/vnd.github+json",
                               f"https://api.github.com/repos/{repo}/actions/artifacts/{art['id']}/zip",
                               "-o", zpath], check=True)
+              subprocess.run(["rm", "-rf", "work/unzip"])
               with zipfile.ZipFile(zpath) as z:
                   z.extractall("work/unzip")
-              gpg_files = list(pathlib.Path("work/unzip").rglob("*.gpg"))
+              gpg_files = [g for g in pathlib.Path("work/unzip").rglob("*.gpg")
+                           if task in g.name] or \
+                          list(pathlib.Path("work/unzip").rglob("*.gpg"))
               if not gpg_files:
                   summary.append(f"{task}: no .gpg inside artifact")
                   continue
