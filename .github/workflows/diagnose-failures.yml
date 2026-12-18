@@ -1,0 +1,146 @@
+# Diagnose failed dev-task bundles without exporting the passphrase.
+# Downloads result-* artifacts from a previous run, decrypts them
+# inside the runner with the ARTIFACT_PASSPHRASE secret, extracts
+# only logs / file listings / score files, re-encrypts that small
+# diagnostic bundle to a public key (private key stays local), and
+# uploads it. No log content or secret value is printed: this is a
+# public repo, workflow logs and artifacts are world-readable.
+name: diagnose-failures
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Source run id holding result-* artifacts"
+        type: string
+        required: true
+        default: "50041131790"
+      tasks:
+        description: "Comma-separated task ids to diagnose"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Download, decrypt, extract diagnostics, re-encrypt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+          RUN_ID: ${{ inputs.run_id }}
+          TASKS: ${{ inputs.tasks }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p work diag
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            -o work/artifacts.json
+          python3 - <<'PYEOF'
+          import json, os, pathlib, re, subprocess, sys, tarfile, zipfile
+
+          repo = os.environ["REPO"]; token = os.environ["GH_TOKEN"]
+          passphrase = os.environ["ARTIFACT_PASSPHRASE"]
+          tasks = [t.strip() for t in os.environ["TASKS"].split(",") if t.strip()]
+          arts = {a["name"]: a for a in
+                  json.load(open("work/artifacts.json"))["artifacts"]}
+          patterns = ["bad reply", "wrap_up", "wrap up", "final_message",
+                      "reward", "score", "error", "traceback", "timeout",
+                      "401", "502", "503", "504", "no artifact", "files/"]
+          summary = []
+          for task in tasks:
+              name = f"result-{task}"
+              out = pathlib.Path("diag") / task
+              out.mkdir(parents=True, exist_ok=True)
+              art = arts.get(name)
+              if not art:
+                  summary.append(f"{task}: artifact missing")
+                  continue
+              zpath = f"work/{name}.zip"
+              subprocess.run(["curl", "-fsSL", "-H",
+                              f"Authorization: Bearer {token}",
+                              "-H", "Accept: application/vnd.github+json",
+                              f"https://api.github.com/repos/{repo}/actions/artifacts/{art['id']}/zip",
+                              "-o", zpath], check=True)
+              with zipfile.ZipFile(zpath) as z:
+                  z.extractall("work/unzip")
+              gpg_files = list(pathlib.Path("work/unzip").rglob("*.gpg"))
+              if not gpg_files:
+                  summary.append(f"{task}: no .gpg inside artifact")
+                  continue
+              tar_path = f"work/{task}.tar.gz"
+              with open(tar_path, "wb") as fh:
+                  r = subprocess.run(
+                      ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback",
+                       "--passphrase", passphrase, "-d", str(gpg_files[0])],
+                      stdout=fh, stderr=subprocess.PIPE)
+              if r.returncode != 0:
+                  summary.append(f"{task}: decrypt failed rc={r.returncode}")
+                  continue
+              extract = pathlib.Path("work/extract") / task
+              extract.mkdir(parents=True, exist_ok=True)
+              with tarfile.open(tar_path) as tf:
+                  tf.extractall(extract, filter="data")
+              listing, kept = [], 0
+              for p in sorted(extract.rglob("*")):
+                  if p.is_file():
+                      listing.append(f"{p.stat().st_size}\t{p.relative_to(extract)}")
+              (out / "listing.txt").write_text("\n".join(listing))
+              counts = {pat: 0 for pat in patterns}
+              for p in sorted(extract.rglob("*")):
+                  if not p.is_file():
+                      continue
+                  low = p.name.lower()
+                  is_log = low.endswith(".log") or "harbor" in low
+                  is_score = any(k in low for k in
+                                 ("result", "reward", "score", "manifest")) \
+                      and low.endswith((".json", ".txt", ".yaml", ".yml"))
+                  if not (is_log or is_score):
+                      continue
+                  data = p.read_bytes()[-400_000:]
+                  text = data.decode("utf-8", "replace")
+                  for pat in patterns:
+                      counts[pat] += text.lower().count(pat)
+                  dest = out / ("__".join(p.relative_to(extract).parts))
+                  dest.write_bytes(data)
+                  kept += 1
+              summary.append(f"{task}: files={len(listing)} kept={kept} "
+                             f"counts={ {k: v for k, v in counts.items() if v} }")
+              subprocess.run(["rm", "-rf", str(extract), tar_path, zpath])
+          pathlib.Path("diag/SUMMARY.txt").write_text("\n".join(summary) + "\n")
+          print(f"diagnosed {len(tasks)} tasks; summary lines={len(summary)}")
+          PYEOF
+          cat > work/diag-public.asc <<'PUBEOF'
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+          
+          mDMEaySFrRYJKwYBBAHaRw8BAQdAK7ObijE9yhILKrhI5wZ+3/K92bAPlntK5SLO
+          sgXed660GlBoeXNpY2FsIERpYWcgPGRpYWdAbG9jYWw+iJMEExYKADsWIQR1/5uA
+          SvtIhjRFvchzVK8zDZ2KAwUCaySFrQIbAwULCQgHAgIiAgYVCgkICwIEFgIDAQIe
+          BwIXgAAKCRBzVK8zDZ2KA4exAP90JJ55zNvi80eHk0r3iT8yehawSsFn0HRd60b9
+          qdYWngEAsVPGzG64Tzp3JwsCmUXd6Woxh6XZokXVB/F0wjXVHAG4OARrJIWtEgor
+          BgEEAZdVAQUBAQdAYKGwDRkJ+0FOHS7+OjE957wkR0jnRAurywhegjEaWU8DAQgH
+          iHgEGBYKACAWIQR1/5uASvtIhjRFvchzVK8zDZ2KAwUCaySFrQIbDAAKCRBzVK8z
+          DZ2KA09yAQDaoLR02oUTRbPSjE6t3WKov0QghgOOpJoS11VVSTIxdQEAkFdGjo+Y
+          TKCudXHQI3mj2m7dFFhPBABYblniopJXkwU=
+          =C1C0
+          -----END PGP PUBLIC KEY BLOCK-----
+          export GNUPGHOME="$PWD/work/gnupg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
+          gpg --batch --import work/diag-public.asc
+          tar -czf - diag | gpg --batch --yes --trust-model always \
+            --encrypt --recipient diag@local -o diag-failures.tar.gz.gpg
+          ls -lh diag-failures.tar.gz.gpg
+
+      - name: Upload encrypted diagnostics (download promptly)
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag-failures
+          path: diag-failures.tar.gz.gpg
+          retention-days: 1
+          if-no-files-found: error

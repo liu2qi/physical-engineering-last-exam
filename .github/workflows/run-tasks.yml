@@ -131,6 +131,8 @@ jobs:
           p = pathlib.Path(sys.argv[1]); t = p.read_text()
           t = re.sub(r"(?m)^model_api:.*$",
                      "model_api: openai-compatible/gpt-oss:20b", t)
+          t = re.sub(r'HARNESS_REASONING_EFFORT:\s*"max"',
+                     'HARNESS_REASONING_EFFORT: "medium"', t)
           if not re.search(r"(?m)^model_base_url:", t):
               t += "\nmodel_base_url: https://llm.example.org/v1\n"
           p.write_text(t); print(t)
@@ -150,8 +152,7 @@ jobs:
       - name: Encrypt result bundle (public-repo artifact = world-readable)
         if: always()
         env:
-          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
-          TASK_ID: ${{ matrix.task }}
+          TASK_ID: ${ matrix.task }
         run: |
           mkdir -p bundle
           # Collect whatever the run produced, even on failure/timeout,
@@ -159,8 +160,29 @@ jobs:
           cp -r "run-out/$TASK_ID" bundle/ 2>/dev/null || echo "no run-out dir"
           cp -r dev-entry/artifacts bundle/entry-artifacts 2>/dev/null \
             || echo "no dev-entry/artifacts dir"
-          tar -czf - bundle | gpg --batch --yes --symmetric \
-            --cipher-algo AES256 --passphrase "$ARTIFACT_PASSPHRASE" \
+          # Encrypt to a public key whose private half stays local:
+          # no passphrase to lose or rotate (the old symmetric
+          # ARTIFACT_PASSPHRASE was never saved locally, which made
+          # the first 13 success bundles undecryptable off-runner).
+          cat > diag-public.asc <<'PUBEOF'
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+          
+          mDMEaySFrRYJKwYBBAHaRw8BAQdAK7ObijE9yhILKrhI5wZ+3/K92bAPlntK5SLO
+          sgXed660GlBoeXNpY2FsIERpYWcgPGRpYWdAbG9jYWw+iJMEExYKADsWIQR1/5uA
+          SvtIhjRFvchzVK8zDZ2KAwUCaySFrQIbAwULCQgHAgIiAgYVCgkICwIEFgIDAQIe
+          BwIXgAAKCRBzVK8zDZ2KA4exAP90JJ55zNvi80eHk0r3iT8yehawSsFn0HRd60b9
+          qdYWngEAsVPGzG64Tzp3JwsCmUXd6Woxh6XZokXVB/F0wjXVHAG4OARrJIWtEgor
+          BgEEAZdVAQUBAQdAYKGwDRkJ+0FOHS7+OjE957wkR0jnRAurywhegjEaWU8DAQgH
+          iHgEGBYKACAWIQR1/5uASvtIhjRFvchzVK8zDZ2KAwUCaySFrQIbDAAKCRBzVK8z
+          DZ2KA09yAQDaoLR02oUTRbPSjE6t3WKov0QghgOOpJoS11VVSTIxdQEAkFdGjo+Y
+          TKCudXHQI3mj2m7dFFhPBABYblniopJXkwU=
+          =C1C0
+          -----END PGP PUBLIC KEY BLOCK-----
+          PUBEOF
+          export GNUPGHOME="$PWD/.gnupg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
+          gpg --batch --import diag-public.asc
+          tar -czf - bundle | gpg --batch --yes --trust-model always \
+            --encrypt --recipient diag@local \
             -o "result-$TASK_ID.tar.gz.gpg"
           ls -lh "result-$TASK_ID.tar.gz.gpg"
 
