@@ -1,0 +1,232 @@
+# Merge the 13 successful dev-task bundles into artifacts/ and commit.
+# The bundles were encrypted with ARTIFACT_PASSPHRASE, whose value only
+# exists as a GitHub secret (never saved locally). Decryption therefore
+# happens inside the runner; the passphrase is never printed or exported.
+# Model outputs in artifacts/ are meant to be committed publicly as part
+# of the entry, so committing them here is the intended destination.
+# Manual trigger only. Safe to re-run: already-merged tasks are replaced
+# by the same bundle content.
+name: merge-success-artifacts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: merge-success-artifacts
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv, clone official kit
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 https://github.com/google-research/ple.git ple-kit
+          git -C ple-kit rev-parse HEAD
+
+      - name: Download, decrypt and merge 13 success bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          python3 - <<'PYEOF'
+          import json, os, pathlib, shutil, subprocess, sys, tarfile, zipfile
+
+          repo = os.environ["REPO"]; token = os.environ["GH_TOKEN"]
+          passphrase = os.environ["ARTIFACT_PASSPHRASE"]
+          ws = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          artifacts = ws / "artifacts"
+          # run id -> successful tasks in that run (13 total)
+          plan = {
+              "50010851374": ["fire-test-validation-memo"],
+              "50021225781": ["data-hall-mep-routing-offset",
+                              "landscape-sheet-revision",
+                              "engineers-estimate-check",
+                              "footing-settlement-verification"],
+              "50041131790": ["solar-supplemental-review",
+                              "solar-witness-test-package",
+                              "fire-solve-convergence",
+                              "les-mesh-resolution",
+                              "fill-compaction-acceptance",
+                              "shoring-design-verification",
+                              "emergency-spillway-check",
+                              "pre-application-capacity-response"],
+          }
+          def api_artifacts(run_id):
+              out = f"work/artifacts-{run_id}.json"
+              subprocess.run(["curl", "-fsS", "-H",
+                              f"Authorization: Bearer {token}",
+                              "-H", "Accept: application/vnd.github+json",
+                              f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100",
+                              "-o", out], check=True)
+              return {a["name"]: a for a in json.load(open(out))["artifacts"]}
+
+          def merge_manifest(src_manifest, task):
+              """Fallback manifest merge: carry over this task's entry
+              verbatim from the bundle's own manifest (no score edits)."""
+              if not src_manifest.is_file():
+                  return "no-src-manifest"
+              src = json.loads(src_manifest.read_text())
+              dst_path = artifacts / "manifest.json"
+              dst = json.loads(dst_path.read_text()) if dst_path.is_file() else {}
+              def pick(d):
+                  if isinstance(d, dict):
+                      for key in ("tasks", "results", "entries"):
+                          if isinstance(d.get(key), dict) and task in d[key]:
+                              return key, d[key][task]
+                          if isinstance(d.get(key), list):
+                              for e in d[key]:
+                                  if isinstance(e, dict) and task in (
+                                          e.get("task"), e.get("task_id"), e.get("id")):
+                                      return key, e
+                      if task in d and isinstance(d[task], dict):
+                          return None, d[task]
+                  return None, None
+              key, entry = pick(src)
+              if entry is None:
+                  # Unknown schema: keep the whole source manifest only
+                  # if we have none yet; otherwise leave dst untouched.
+                  if not dst:
+                      dst_path.write_text(json.dumps(src, indent=2) + "\n")
+                      return "manifest-copied-whole"
+                  return "manifest-entry-not-found"
+              if key is None:
+                  dst[task] = entry
+              elif isinstance(dst.get(key), dict):
+                  dst[key][task] = entry
+              elif isinstance(dst.get(key), list):
+                  dst[key] = [e for e in dst[key] if not (
+                      isinstance(e, dict) and task in
+                      (e.get("task"), e.get("task_id"), e.get("id")))] + [entry]
+              else:
+                  # Adopt source container shape for this key, plus any
+                  # top-level provenance fields we do not have yet.
+                  for k, v in src.items():
+                      dst.setdefault(k, v if k != key else
+                                     ({task: entry} if isinstance(v, dict)
+                                      else [entry]))
+              dst_path.write_text(json.dumps(dst, indent=2) + "\n")
+              return "manifest-merged"
+
+          summary = []
+          for run_id, tasks in plan.items():
+              arts = api_artifacts(run_id)
+              for task in tasks:
+                  art = arts.get(f"result-{task}")
+                  if not art or art.get("expired"):
+                      summary.append(f"{task}: ARTIFACT MISSING/EXPIRED in run {run_id}")
+                      continue
+                  zpath = f"work/result-{task}.zip"
+                  subprocess.run(["curl", "-fsSL", "-H",
+                                  f"Authorization: Bearer {token}",
+                                  "-H", "Accept: application/vnd.github+json",
+                                  f"https://api.github.com/repos/{repo}/actions/artifacts/{art['id']}/zip",
+                                  "-o", zpath], check=True)
+                  unzip = pathlib.Path("work/unzip") / task
+                  with zipfile.ZipFile(zpath) as z:
+                      z.extractall(unzip)
+                  gpg_files = list(unzip.rglob("*.gpg"))
+                  if not gpg_files:
+                      summary.append(f"{task}: no .gpg inside artifact")
+                      continue
+                  tar_path = f"work/{task}.tar.gz"
+                  with open(tar_path, "wb") as fh:
+                      r = subprocess.run(
+                          ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback",
+                           "--passphrase", passphrase, "-d", str(gpg_files[0])],
+                          stdout=fh, stderr=subprocess.PIPE)
+                  if r.returncode != 0:
+                      summary.append(f"{task}: decrypt failed rc={r.returncode}")
+                      continue
+                  extract = pathlib.Path("work/extract") / task
+                  extract.mkdir(parents=True, exist_ok=True)
+                  with tarfile.open(tar_path) as tf:
+                      tf.extractall(extract, filter="data")
+                  bundle = extract / "bundle"
+                  if not bundle.is_dir():
+                      # Tolerate a tar without the bundle/ prefix.
+                      bundle = extract
+                  entry_art = bundle / "entry-artifacts"
+                  # Preferred: official kit import from the run dir.
+                  method = None
+                  run_dir = bundle / task
+                  if run_dir.is_dir():
+                      r = subprocess.run(
+                          ["uv", "run", "python", "-m", "kit", "artifacts",
+                           str(ws), "--from", str(run_dir.resolve())],
+                          cwd="ple-kit", capture_output=True, text=True)
+                      tail = (r.stdout + r.stderr).strip().splitlines()[-3:]
+                      print(f"{task}: kit import rc={r.returncode} {tail}")
+                      if r.returncode == 0 and (artifacts / task).is_dir():
+                          method = "kit-import"
+                  if method is None:
+                      # Fallback: copy the exported task dir verbatim and
+                      # carry its manifest entry over unchanged.
+                      src_task = entry_art / task
+                      if not src_task.is_dir():
+                          summary.append(f"{task}: no entry-artifacts/{task} in bundle")
+                          continue
+                      dest = artifacts / task
+                      if dest.exists():
+                          shutil.rmtree(dest)
+                      shutil.copytree(src_task, dest)
+                      for extra in (".gitattributes", ".gitignore"):
+                          if (entry_art / extra).is_file() and not (artifacts / extra).exists():
+                              shutil.copy2(entry_art / extra, artifacts / extra)
+                      method = "copy+" + merge_manifest(entry_art / "manifest.json", task)
+                  files = [p for p in (artifacts / task).rglob("*") if p.is_file()]
+                  size = sum(p.stat().st_size for p in files)
+                  summary.append(f"{task}: {method} files={len(files)} bytes={size}")
+                  subprocess.run(["rm", "-rf", str(extract), tar_path, zpath,
+                                  str(unzip)])
+          # Placeholder README goes away once real artifacts land.
+          placeholder = artifacts / "README.md"
+          if placeholder.is_file() and "intentionally empty" in placeholder.read_text(errors="replace"):
+              placeholder.unlink()
+          print("\n".join(summary))
+          merged = [s for s in summary if "files=" in s]
+          print(f"merged {len(merged)}/13")
+          if len(merged) != 13:
+              sys.exit(1)
+          PYEOF
+
+      - name: Size check and kit validation (report only)
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib
+          root = pathlib.Path("artifacts")
+          files = [p for p in root.rglob("*") if p.is_file()]
+          total = sum(p.stat().st_size for p in files)
+          biggest = max(files, key=lambda p: p.stat().st_size)
+          print(f"artifacts files={len(files)} totalMiB={total/1048576:.1f} "
+                f"biggest={biggest} {biggest.stat().st_size/1048576:.1f}MiB")
+          assert total <= 512 * 1048576, "over 512 MiB kit limit"
+          assert biggest.stat().st_size <= 95 * 1048576, "single file over 95 MiB"
+          PYEOF
+          cd ple-kit && uv run python -m kit artifacts "$GITHUB_WORKSPACE" || true
+
+      - name: Commit artifacts back to the repository
+        run: |
+          rm -rf ple-kit work
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add artifacts
+          if git diff --cached --quiet; then
+            echo "no artifacts changes to commit"
+          else
+            git commit -m "Merge 13 successful dev-task artifacts"
+            git push
+          fi
+          git log -1 --oneline
