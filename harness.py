@@ -531,7 +531,7 @@ class Harness:
             action = parse_action(reply)
             if not action or "action" not in action:
                 bad_replies += 1
-                if bad_replies >= 3:
+                if bad_replies >= 6:
                     summary = self._wrap_up("model repeatedly returned no JSON action")
                     break
                 hint = ("Your reply was cut off at the output limit. Reply "
