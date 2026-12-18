@@ -1,0 +1,1 @@
+Stopped: model repeatedly returned no JSON action. Deliverables present: ['Fill_Placement_Records_BlockA_SlabOnGrade.xlsx', 'Thelbridge_Materials_Acceptance_Record_TEMPLATE.docx']. Missing: none. Notes: 
