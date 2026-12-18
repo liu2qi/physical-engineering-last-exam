@@ -115,7 +115,9 @@ jobs:
                              f"counts={ {k: v for k, v in counts.items() if v} }")
               subprocess.run(["rm", "-rf", str(extract), tar_path, zpath])
           pathlib.Path("diag/SUMMARY.txt").write_text("\n".join(summary) + "\n")
-          print(f"diagnosed {len(tasks)} tasks; summary lines={len(summary)}")
+          print(f"artifacts listed={len(arts)} tasks={len(tasks)}")
+          for line in summary:
+              print(line.split(" counts=")[0])
           PYEOF
           cat > work/diag-public.asc <<'PUBEOF'
           -----BEGIN PGP PUBLIC KEY BLOCK-----
@@ -135,12 +137,12 @@ jobs:
           gpg --batch --import work/diag-public.asc
           tar -czf - diag | gpg --batch --yes --trust-model always \
             --encrypt --recipient diag@local -o diag-failures.tar.gz.gpg
-          ls -lh diag-failures.tar.gz.gpg
+          ls -lh diag-failures.tar.gz.gpg; pwd; ls -la
 
       - name: Upload encrypted diagnostics (download promptly)
         uses: actions/upload-artifact@v4
         with:
           name: diag-failures
-          path: diag-failures.tar.gz.gpg
+          path: ${{ github.workspace }}/diag-failures.tar.gz.gpg
           retention-days: 1
           if-no-files-found: error
