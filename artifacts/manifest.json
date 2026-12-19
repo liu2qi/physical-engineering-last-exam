@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2026-12-18T02:25:08Z",
+  "created": "2026-12-18T23:50:25Z",
   "harness": {
     "name": "guarded-plan-verify",
     "model_api": "openai-compatible/gpt-oss:20b",
@@ -376,12 +376,12 @@
       "skipped": []
     },
     "pre-application-capacity-response": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "pre-application-capacity-response",
       "trial": "pre-application-capacity-respons__dSgYKxf",
       "ended": "ok",
       "reward": 0.0,
       "tree": null,
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "app/output/.helpers_cache/db_diff.log": "4c2b53f62f0e363ac829cfba5fb21500235017fa",
         "app/output/.helpers_cache/db_diff.txt": "9e1e855b8ed4da8942aad540b3637c63c5218172",
@@ -488,6 +488,34 @@
         "app/tools/.apps_data/wiki_js/wiki_dump.sql": "f21e10282fa151615c5d585e34e5d495f3ab5101"
       },
       "final_message": "5895f9b12bef5140812bc81b118e8a08be0df6f9",
+      "deleted": [],
+      "skipped": []
+    },
+    "cooling-water-flush-plan": {
+      "run": "cooling-water-flush-plan",
+      "trial": "cooling-water-flush-plan__XPX7cr9",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__mechanical_task5_pcw_flush_mop__blind/output/submission.zip": "8b137891791fe96927ad78e64b0aad7bded08bdc"
+      },
+      "final_message": "938cfeb64fa414369ce55a01a427288397e43f08",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-hall-mep-routing": {
+      "run": "data-hall-mep-routing",
+      "trial": "data-hall-mep-routing__ULo7DgR",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/dc_model__hall_seed000_d000__mep_routing/output/solution.py": "b7fc6412f2fcfbf80a42f4d0941cc5199612d506"
+      },
+      "final_message": "e61a8cd99a77ccb8b071d0f9729c465e8d559252",
       "deleted": [],
       "skipped": []
     }
