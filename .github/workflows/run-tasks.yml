@@ -132,7 +132,7 @@ jobs:
           t = re.sub(r"(?m)^model_api:.*$",
                      "model_api: openai-compatible/gpt-oss:20b", t)
           t = re.sub(r'HARNESS_REASONING_EFFORT:\s*"max"',
-                     'HARNESS_REASONING_EFFORT: "medium"', t)
+                     'HARNESS_REASONING_EFFORT: "low"\n  HARNESS_JSON_MODE: "1"', t)
           if not re.search(r"(?m)^model_base_url:", t):
               t += "\nmodel_base_url: https://llm.example.org/v1\n"
           p.write_text(t); print(t)
