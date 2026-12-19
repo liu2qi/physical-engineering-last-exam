@@ -231,6 +231,8 @@ class ModelClient:
         self._drop_effort = False
         self._use_max_tokens = False
         self._no_cache_marks = False
+        self._json_mode = os.environ.get("HARNESS_JSON_MODE") == "1"
+        self.effort_override: str | None = None
         self._sleep = time.sleep
 
     @property
@@ -238,6 +240,8 @@ class ModelClient:
         return bool(self.base)
 
     def _effort(self) -> str:
+        if getattr(self,'effort_override',None):
+            return self.effort_override
         if self._effort_env:
             return self._effort_env
         # mirror the official samples: highest level per family
@@ -265,6 +269,8 @@ class ModelClient:
         payload[token_key] = self.max_output_tokens
         if not self._drop_effort:
             payload["reasoning_effort"] = self._effort()
+        if getattr(self,"_json_mode",False):
+            payload["response_format"] = {"type": "json_object"}
         if stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
@@ -303,6 +309,9 @@ class ModelClient:
         if "cache_control" in low and not self._no_cache_marks:
             self._no_cache_marks = True
             return True
+        if "response_format" in low and getattr(self,"_json_mode",False):
+            self._json_mode = False
+            return True
         if "stream" in low and not getattr(self, "_no_stream", False):
             self._no_stream = True
             return True
@@ -334,7 +343,14 @@ class ModelClient:
             self.usage.append(data["usage"])
         choice = data["choices"][0]
         self.last_finish_reason = choice.get("finish_reason")
-        return _content_text(choice["message"].get("content"))
+        msg = choice["message"]
+        text = _content_text(msg.get("content"))
+        if not text.strip():
+            # gpt-oss/Ollama: reasoning may hold the only text when the
+            # output budget was eaten before the final channel.
+            text = _content_text(msg.get("reasoning")
+                                 or msg.get("reasoning_content"))
+        return text
 
     def _read_stream(self, resp) -> str:
         parts: list[str] = []
@@ -353,14 +369,29 @@ class ModelClient:
                 self.usage.append(data["usage"])
             for choice in data.get("choices") or []:
                 delta = choice.get("delta") or {}
-                parts.append(_content_text(delta.get("content")))
+                parts.append(_content_text(delta.get("content"))
+                             or _content_text(delta.get("reasoning")))
                 if choice.get("finish_reason"):
                     self.last_finish_reason = choice["finish_reason"]
         return "".join(parts)
 
 
+_ACTIONS = {"exec", "read_file", "write_file", "http", "note", "done"}
+
+
+def _loads_tolerant(s: str):
+    for cand in (s, re.sub(r",\s*([}\]])", r"\1", s)):
+        try:
+            return json.loads(cand, strict=False)
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
 def parse_action(text: str) -> dict | None:
-    """Extract the first balanced JSON object from a model reply."""
+    """First JSON object carrying a valid action; tolerant of prose,
+    code fences, trailing commas, and earlier non-action JSON (plans,
+    schemas) that weaker models emit before the real action."""
     if not text:
         return None
     start = text.find("{")
@@ -377,12 +408,16 @@ def parse_action(text: str) -> dict | None:
             elif not in_str:
                 depth += (c == "{") - (c == "}")
                 if depth == 0:
-                    try:
-                        obj = json.loads(text[start:i + 1])
-                        return obj if isinstance(obj, dict) else None
-                    except json.JSONDecodeError:
-                        break
+                    obj = _loads_tolerant(text[start:i + 1])
+                    if isinstance(obj, dict) and obj.get("action") in _ACTIONS:
+                        return obj
+                    break
         start = text.find("{", start + 1)
+    # salvage: a lone bash/sh code block is an exec the model meant to send
+    m = re.search(r"```(?:bash|sh|shell)\n(.+?)```", text, re.S)
+    if m and len(m.group(1).strip()) < 4000:
+        return {"action": "exec", "command": m.group(1).strip(),
+                "timeout_sec": 120}
     return None
 
 
@@ -396,7 +431,12 @@ outside it. Allowed actions:
 {"action":"note","text":"<plan/assumption/quantity with units, citing source file>"}
 {"action":"done","summary":"<what was produced, where, key results with units>"}
 
+Example first reply (exactly this shape):
+{"action":"exec","command":"ls -laR . | head -n 200","timeout_sec":60}
 Rules:
+- Your FIRST reply must be that exec inventory action. No plan, no prose,
+  no markdown fences: the reply starts with { and ends with }.
+- Keep each reply under ~6000 chars; write large files in append chunks.
 - First inventory the workspace (ls -R) and read every input before computing.
 - Show calculations in code (python3) saved alongside deliverables; never \
 hand-wave arithmetic. State units for every quantity; convert to SI explicitly.
@@ -527,25 +567,40 @@ class Harness:
                         details.get("cached_tokens")
                         or u.get("cache_read_input_tokens") or 0)})
             self.model.usage.clear()
-            messages.append({"role": "assistant", "content": reply[:20000]})
             action = parse_action(reply)
-            if not action or "action" not in action:
+            if not action:
                 bad_replies += 1
                 self.bridge.log(
                     f"bad reply {bad_replies}/6 finish_reason="
                     f"{getattr(self.model, 'last_finish_reason', None)} "
-                    f"reply_chars={len(reply)}")
+                    f"reply_chars={len(reply)} head={reply[:300]!r}")
                 if bad_replies >= 6:
                     summary = self._wrap_up("model repeatedly returned no JSON action")
                     break
-                hint = ("Your reply was cut off at the output limit. Reply "
-                        "with one smaller JSON action; write large files in "
-                        "chunks using append:true."
-                        if getattr(self.model, "last_finish_reason", None)
-                        == "length" else
-                        "Reply with exactly one JSON action object.")
-                messages.append({"role": "user", "content": hint})
+                # do not echo the bad reply back: it anchors repetition.
+                # Escalate: explicit example, then low reasoning + fresh
+                # compact context to break the loop.
+                if bad_replies >= 3:
+                    self.model.effort_override = "low"
+                    messages = messages[:2] + [{"role": "user", "content":
+                        "RESET. Previous replies were not valid JSON actions. "
+                        f"Deliverables: {self.deliverables}. Files read: "
+                        f"{sorted(self.files_read)}. Notes: "
+                        + " | ".join(self.notes[-8:])
+                        + '\nReply with ONLY this shape, nothing else: '
+                        '{"action":"exec","command":"ls -la","timeout_sec":60}'}]
+                else:
+                    if bad_replies == 2:
+                        self.model.effort_override = "low"
+                    messages.append({"role": "user", "content":
+                        "That was not a valid JSON action. Reply with ONLY "
+                        "one JSON object, no prose, no fences, e.g. "
+                        '{"action":"exec","command":"ls -la","timeout_sec":60}'
+                        " Keep it under 6000 chars."})
                 continue
+            self.model.effort_override = None
+            messages.append({"role": "assistant",
+                             "content": json.dumps(action)[:20000]})
             bad_replies = 0
             key = json.dumps(action, sort_keys=True)[:500]
             if not self.budget.register(key):

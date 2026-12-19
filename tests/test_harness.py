@@ -261,3 +261,26 @@ class TestLoopExtras(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestJsonRobustness(unittest.TestCase):
+    def test_parse_skips_non_action_json(self):
+        txt = '{"plan":"ls first"} then {"action":"exec","command":"ls",}'
+        self.assertEqual(parse_action(txt)["command"], "ls")
+
+    def test_parse_bash_salvage_and_fences(self):
+        self.assertEqual(
+            parse_action("```bash\nls -la\n```")["action"], "exec")
+        self.assertEqual(parse_action(
+            '```json\n{"action":"note","text":"x"}\n```')["action"], "note")
+
+    def test_bad_replies_escalate_and_recover(self):
+        replies = iter(["I will plan...", '{"plan":1}', "still prose",
+                        '{"action":"exec","command":"ls"}',
+                        '{"action":"done","summary":"ok"}'])
+        bridge = FakeBridge(tempfile.mkdtemp())
+        bridge.write_file("report.md", b"x")
+        h = Harness(bridge, model=ScriptedModel(replies))
+        out = h.run({"instruction": "Write report.md"})
+        self.assertIn("ok", out)
+        self.assertTrue(any("bad reply" in x for x in bridge.logs))
